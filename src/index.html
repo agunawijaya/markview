@@ -162,6 +162,20 @@
   </div>
 
   <div id="main-area">
+    <div id="find-replace-panel" style="display:none;">
+      <div class="fr-row">
+        <input type="text" id="fr-find-input" placeholder="Find...">
+        <span id="fr-match-count">0 of 0</span>
+        <button class="fr-btn" id="fr-prev" title="Previous">&#9650;</button>
+        <button class="fr-btn" id="fr-next" title="Next">&#9660;</button>
+        <button class="fr-btn" id="fr-close" title="Close">&#10005;</button>
+      </div>
+      <div class="fr-row">
+        <input type="text" id="fr-replace-input" placeholder="Replace...">
+        <button class="fr-btn" id="fr-replace">Replace</button>
+        <button class="fr-btn" id="fr-replace-all">Replace All</button>
+      </div>
+    </div>
     <div id="sidebar" class="collapsed">
       <div id="sidebar-rail">
         <button id="sidebar-expand" title="Expand sidebar">
@@ -178,20 +192,6 @@
     </div>
     <div id="sidebar-scrim"></div>
     <div id="content-area">
-      <div id="find-replace-panel" style="display:none;">
-        <div class="fr-row">
-          <input type="text" id="fr-find-input" placeholder="Find...">
-          <span id="fr-match-count">0 of 0</span>
-          <button class="fr-btn" id="fr-prev" title="Previous">&#9650;</button>
-          <button class="fr-btn" id="fr-next" title="Next">&#9660;</button>
-          <button class="fr-btn" id="fr-close" title="Close">&#10005;</button>
-        </div>
-        <div class="fr-row">
-          <input type="text" id="fr-replace-input" placeholder="Replace...">
-          <button class="fr-btn" id="fr-replace">Replace</button>
-          <button class="fr-btn" id="fr-replace-all">Replace All</button>
-        </div>
-      </div>
       <div id="drop-zone">
         <div class="drop-zone-inner">
           <div class="drop-icon">📄</div>

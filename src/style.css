@@ -275,6 +275,7 @@ body.dark #toolbar-overflow-menu {
   display: flex;
   flex: 1;
   overflow: hidden;
+  position: relative;
   height: calc(100vh - 32px - 36px - 32px);
 }
 
@@ -956,7 +957,7 @@ body.dark .katex-inline {
 #find-replace-panel {
   position: absolute;
   top: 8px;
-  right: 16px;
+  right: 24px;
   background: var(--menu-bg);
   border: 1px solid var(--border);
   box-shadow: 0 2px 12px rgba(0,0,0,0.15);
