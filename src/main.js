@@ -1948,6 +1948,7 @@ function initAndroid() {
 function setEditMode(on) {
   if (!IS_ANDROID) return;
   editMode = on;
+  if (typeof updateFrDisplay === "function") setTimeout(updateFrDisplay, 0);
   if (currentViewMode === "rendered") {
     if (on) {
       enableWysiwyg();
@@ -2255,6 +2256,12 @@ function setViewMode(mode) {
 
   updateToolbarState();
   savePrefs();
+
+  // Re-run an open Find panel against the new editing surface.
+  if (document.getElementById("find-replace-panel").style.display !== "none") {
+    frClearHighlights();
+    doFind();
+  }
 }
 
 // Force all active code block editors to commit their content
@@ -2977,7 +2984,7 @@ function initFindReplace() {
   const findInput = document.getElementById("fr-find-input");
   const replaceInput = document.getElementById("fr-replace-input");
 
-  findInput.addEventListener("input", doFind);
+  findInput.addEventListener("input", () => doFind());
   document.getElementById("fr-prev").addEventListener("click", () => frNavigate(-1));
   document.getElementById("fr-next").addEventListener("click", () => frNavigate(1));
   document.getElementById("fr-close").addEventListener("click", closeFindReplace);
@@ -2987,7 +2994,7 @@ function initFindReplace() {
   findInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      frNavigate(1);
+      frNavigate(e.shiftKey ? -1 : 1);
     }
   });
 }
@@ -2996,7 +3003,13 @@ function toggleFindReplace() {
   const panel = document.getElementById("find-replace-panel");
   if (panel.style.display === "none") {
     panel.style.display = "block";
-    document.getElementById("fr-find-input").focus();
+    const fi = document.getElementById("fr-find-input");
+    // Pre-fill with the current selection (single line only)
+    const selText = window.getSelection().toString();
+    if (selText && !selText.includes("\n") && selText.length < 200) fi.value = selText;
+    fi.focus();
+    fi.select();
+    doFind();
   } else {
     closeFindReplace();
   }
@@ -3006,32 +3019,87 @@ function closeFindReplace() {
   document.getElementById("find-replace-panel").style.display = "none";
   frMatches = [];
   frCurrentIndex = -1;
+  frClearHighlights();
   document.getElementById("fr-match-count").textContent = "0 of 0";
 }
 
-function doFind() {
+// Rendered view searches the live DOM (text nodes inside #markdown-content);
+// code/split search the textarea. frMatches holds Ranges (rendered) or
+// integer offsets (textarea).
+function frIsRendered() {
+  return currentViewMode === "rendered";
+}
+
+function frClearHighlights() {
+  if (window.CSS && CSS.highlights) {
+    CSS.highlights.delete("fr-match");
+    CSS.highlights.delete("fr-current");
+  }
+}
+
+function frCollectRanges(query) {
+  const root = document.getElementById("markdown-content");
+  const ranges = [];
+  const lowerQuery = query.toLowerCase();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const p = node.parentElement;
+      if (!p) return NodeFilter.FILTER_REJECT;
+      if (p.closest(".katex-inline, .katex-block, .mermaid-wrapper, .codeblock-wrapper, textarea, script, style, svg")) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  let node;
+  while ((node = walker.nextNode())) {
+    const lower = node.nodeValue.toLowerCase();
+    let idx = 0;
+    while (true) {
+      const pos = lower.indexOf(lowerQuery, idx);
+      if (pos === -1) break;
+      const r = document.createRange();
+      r.setStart(node, pos);
+      r.setEnd(node, pos + query.length);
+      ranges.push(r);
+      idx = pos + query.length;
+    }
+  }
+  return ranges;
+}
+
+function doFind(keepIndex) {
   const query = document.getElementById("fr-find-input").value;
-  const ta = getActiveTextarea();
-  if (!ta || !query) {
-    frMatches = [];
+  const prevIndex = frCurrentIndex;
+  frMatches = [];
+  frClearHighlights();
+
+  if (!query) {
     frCurrentIndex = -1;
-    document.getElementById("fr-match-count").textContent = "0 of 0";
+    updateFrDisplay();
     return;
   }
 
-  const text = ta.value;
-  frMatches = [];
-  let idx = 0;
-  const lowerQuery = query.toLowerCase();
-  const lowerText = text.toLowerCase();
-  while (true) {
-    const pos = lowerText.indexOf(lowerQuery, idx);
-    if (pos === -1) break;
-    frMatches.push(pos);
-    idx = pos + 1;
+  if (frIsRendered()) {
+    frMatches = frCollectRanges(query);
+  } else {
+    const ta = getActiveTextarea();
+    if (ta) {
+      const lowerText = ta.value.toLowerCase();
+      const lowerQuery = query.toLowerCase();
+      let idx = 0;
+      while (true) {
+        const pos = lowerText.indexOf(lowerQuery, idx);
+        if (pos === -1) break;
+        frMatches.push(pos);
+        idx = pos + lowerQuery.length;
+      }
+    }
   }
 
-  frCurrentIndex = frMatches.length > 0 ? 0 : -1;
+  if (frMatches.length === 0) frCurrentIndex = -1;
+  else if (keepIndex === true && prevIndex >= 0) frCurrentIndex = Math.min(prevIndex, frMatches.length - 1);
+  else frCurrentIndex = 0;
   updateFrDisplay();
   if (frCurrentIndex >= 0) selectFrMatch();
 }
@@ -3047,52 +3115,104 @@ function updateFrDisplay() {
   const total = frMatches.length;
   const current = frCurrentIndex >= 0 ? frCurrentIndex + 1 : 0;
   document.getElementById("fr-match-count").textContent = `${current} of ${total}`;
+  const canReplace = !frIsRendered() || (editMode && document.getElementById("markdown-content").contentEditable === "true");
+  document.getElementById("fr-replace").disabled = !canReplace;
+  document.getElementById("fr-replace-all").disabled = !canReplace;
 }
 
 function selectFrMatch() {
-  const ta = getActiveTextarea();
-  if (!ta || frCurrentIndex < 0) return;
+  if (frCurrentIndex < 0) return;
   const query = document.getElementById("fr-find-input").value;
+
+  if (frIsRendered()) {
+    const range = frMatches[frCurrentIndex];
+    if (window.CSS && CSS.highlights && typeof Highlight !== "undefined") {
+      CSS.highlights.set("fr-match", new Highlight(...frMatches));
+      CSS.highlights.set("fr-current", new Highlight(range));
+    } else {
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    const el = range.startContainer.parentElement;
+    if (el) el.scrollIntoView({ block: "center", behavior: "auto" });
+    return;
+  }
+
+  const ta = getActiveTextarea();
+  if (!ta) return;
   const pos = frMatches[frCurrentIndex];
-  ta.focus();
-  ta.selectionStart = pos;
-  ta.selectionEnd = pos + query.length;
-  // Scroll into view: set scrollTop to approximate position
+  // Don't steal focus from the find input (typing would stop after 1 char).
+  ta.setSelectionRange(pos, pos + query.length);
+  const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 22;
   const linesBefore = ta.value.substring(0, pos).split("\n").length;
-  const lineHeight = 22; // approximate
-  ta.scrollTop = Math.max(0, (linesBefore - 5) * lineHeight);
+  const target = (linesBefore - 1) * lineHeight;
+  if (target < ta.scrollTop || target > ta.scrollTop + ta.clientHeight - lineHeight * 2) {
+    ta.scrollTop = Math.max(0, target - ta.clientHeight / 2);
+  }
 }
 
-function doReplace() {
-  const ta = getActiveTextarea();
-  if (!ta || frCurrentIndex < 0) return;
-  const query = document.getElementById("fr-find-input").value;
-  const replacement = document.getElementById("fr-replace-input").value;
-  const pos = frMatches[frCurrentIndex];
-
-  ta.value = ta.value.substring(0, pos) + replacement + ta.value.substring(pos + query.length);
+function frAfterTextareaEdit(ta) {
   currentRawContent = ta.value;
   syncTextareas(ta);
   markDirty();
   debouncedRenderPreview();
-  doFind(); // re-search
+  const words = currentRawContent.trim().split(/\s+/).filter((w) => w.length > 0).length;
+  document.getElementById("status-wordcount").textContent = words.toLocaleString() + " words";
+}
+
+function doReplace() {
+  if (frCurrentIndex < 0) return;
+  const replacement = document.getElementById("fr-replace-input").value;
+
+  if (frIsRendered()) {
+    const mdContent = document.getElementById("markdown-content");
+    if (mdContent.contentEditable !== "true") return;
+    const range = frMatches[frCurrentIndex];
+    range.deleteContents();
+    range.insertNode(document.createTextNode(replacement));
+    mdContent.normalize();
+    clearTimeout(wysiwygInputTimer);
+    wysiwygToMarkdown();
+    doFind(true);
+    return;
+  }
+
+  const ta = getActiveTextarea();
+  if (!ta) return;
+  const query = document.getElementById("fr-find-input").value;
+  const pos = frMatches[frCurrentIndex];
+  ta.value = ta.value.substring(0, pos) + replacement + ta.value.substring(pos + query.length);
+  frAfterTextareaEdit(ta);
+  doFind(true);
 }
 
 function doReplaceAll() {
-  const ta = getActiveTextarea();
-  if (!ta) return;
   const query = document.getElementById("fr-find-input").value;
   const replacement = document.getElementById("fr-replace-input").value;
   if (!query) return;
 
-  // Case-insensitive replace all
+  if (frIsRendered()) {
+    const mdContent = document.getElementById("markdown-content");
+    if (mdContent.contentEditable !== "true" || frMatches.length === 0) return;
+    for (let i = frMatches.length - 1; i >= 0; i--) {
+      frMatches[i].deleteContents();
+      frMatches[i].insertNode(document.createTextNode(replacement));
+    }
+    mdContent.normalize();
+    clearTimeout(wysiwygInputTimer);
+    wysiwygToMarkdown();
+    doFind();
+    return;
+  }
+
+  const ta = getActiveTextarea();
+  if (!ta) return;
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  ta.value = ta.value.replace(new RegExp(escaped, "gi"), replacement);
-  currentRawContent = ta.value;
-  syncTextareas(ta);
-  markDirty();
-  debouncedRenderPreview();
-  doFind(); // re-search (should show 0 matches)
+  // Function replacement so "$&", "$1" etc. in the replacement text stay literal.
+  ta.value = ta.value.replace(new RegExp(escaped, "gi"), () => replacement);
+  frAfterTextareaEdit(ta);
+  doFind();
 }
 
 // --- Export HTML ---

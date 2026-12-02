@@ -1015,6 +1015,21 @@ body.dark .katex-inline {
   background: var(--menu-hover);
 }
 
+.fr-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Rendered-view find highlights (CSS Custom Highlight API) */
+::highlight(fr-match) {
+  background-color: rgba(255, 213, 0, 0.45);
+  color: inherit;
+}
+::highlight(fr-current) {
+  background-color: #ff9632;
+  color: #000;
+}
+
 /* === Status Bar === */
 :root {
   --rw-accent: #0066cc;
